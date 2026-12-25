@@ -131,36 +131,118 @@ function findCharClassEnd(pattern: string, start: number): number {
   return -1;
 }
 
-function serverOverlapsFormatPatterns(
+export interface FormattingDocumentFilter {
+  scheme?: string;
+  language?: string;
+  pattern?: string;
+}
+
+function patternBaseName(glob: string): string {
+  const normalized = glob.replace(/\\/g, "/");
+  const slash = normalized.lastIndexOf("/");
+  return slash === -1 ? normalized : normalized.slice(slash + 1);
+}
+
+function patternOverlapsFormatPattern(glob: string, formatPattern: string): boolean {
+  const base = patternBaseName(glob);
+  if (!base || base === "*") {
+    return true;
+  }
+  if (base === formatPattern) {
+    return true;
+  }
+  const sample = base.replace(/\*/g, "file").replace(/\?/g, "a");
+  return matchBasePattern(formatPattern, sample);
+}
+
+function languageOverlapsFormatPattern(
+  lang: string,
+  formatPattern: string
+): boolean {
+  const samples = SAMPLE_FILES_BY_LANGUAGE[lang] ?? [`file.${lang}`];
+  return samples.some((sample) => matchBasePattern(formatPattern, sample));
+}
+
+function filterOverlapsFormatPatterns(
+  filter: FormattingDocumentFilter,
+  excludePatterns: readonly string[]
+): boolean {
+  if (excludePatterns.length === 0) {
+    return false;
+  }
+  if (filter.language) {
+    // Check language samples first so multi-project scoped filters like
+    // `{ scheme: "file", language: "javascript", pattern: "/proj/**/*" }`
+    // are judged by their language rather than the trailing `*` glob.
+    return excludePatterns.some((fp) =>
+      languageOverlapsFormatPattern(filter.language!, fp)
+    );
+  }
+  if (filter.pattern) {
+    return excludePatterns.some((fp) =>
+      patternOverlapsFormatPattern(filter.pattern!, fp)
+    );
+  }
+  return false;
+}
+
+/**
+ * Returns the subset of `formatPatterns` that overlap any language or filename
+ * pattern handled by an LSP server.
+ */
+function overlappingFormatPatterns(
   languages: string[] | undefined,
   patterns: string[] | undefined,
   formatPatterns: string[]
-): boolean {
+): string[] {
   if (formatPatterns.length === 0) {
-    return false;
+    return [];
   }
-  if (patterns) {
-    for (const p of patterns) {
-      if (formatPatterns.includes(p)) {
-        return true;
-      }
-      const sample = p.replace(/\*/g, "file").replace(/\?/g, "a");
-      if (formatPatterns.some((fp) => matchBasePattern(fp, sample))) {
-        return true;
-      }
+  const matched: string[] = [];
+  for (const fp of formatPatterns) {
+    const byPattern =
+      patterns?.some((p) => patternOverlapsFormatPattern(p, fp)) ?? false;
+    const byLang =
+      languages?.some((lang) => languageOverlapsFormatPattern(lang, fp)) ??
+      false;
+    if (byPattern || byLang) {
+      matched.push(fp);
     }
   }
-  if (languages) {
-    for (const lang of languages) {
-      const samples = SAMPLE_FILES_BY_LANGUAGE[lang] ?? [`file.${lang}`];
-      for (const sample of samples) {
-        if (formatPatterns.some((fp) => matchBasePattern(fp, sample))) {
-          return true;
+  return matched;
+}
+
+/**
+ * Filters a DocumentFormattingFeature `documentSelector` to exclude only the
+ * language/pattern entries covered by `ilmek format-lsp`, preserving native
+ * LSP formatting for uncovered languages (for example keeping `.js` formatting
+ * on `typescript-language-server` when `.ilmek.toml` only formats `*.ts`).
+ */
+export function filterFormattingSelector<T extends FormattingDocumentFilter>(
+  selector: readonly T[],
+  excludePatterns: readonly string[],
+  fallbackSelector: readonly T[] = []
+): T[] {
+  if (excludePatterns.length === 0) {
+    return [...selector];
+  }
+  const kept: T[] = [];
+  for (const filter of selector) {
+    if (!filter.language && !filter.pattern) {
+      // Wildcard registration (e.g. `{ scheme: "file" }`): expand to the
+      // client's own non-overlapping filters instead of dropping or keeping all.
+      for (const fb of fallbackSelector) {
+        if (!filterOverlapsFormatPatterns(fb, excludePatterns)) {
+          kept.push(fb);
         }
       }
+      continue;
+    }
+    if (!filterOverlapsFormatPatterns(filter, excludePatterns)) {
+      kept.push(filter);
     }
   }
-  return false;
+  return kept;
 }
 
 export type ContainerState = "running" | "stopped" | "unknown";
@@ -238,11 +320,12 @@ export interface ServerSpec {
   patterns?: string[];
   initializationOptions?: Record<string, unknown>;
   /**
-   * True when active `ilmek format-lsp` patterns overlap this server's
-   * languages/patterns so the LSP does not register a competing VS Code
-   * DocumentFormattingEditProvider alongside `ilmek format-lsp`.
+   * Active `ilmek format-lsp` patterns that overlap this server's
+   * languages/patterns. Only matching selector entries are suppressed from the
+   * LSP's DocumentFormattingEditProvider so `ilmek format-lsp` is the sole
+   * formatter for covered files while uncovered languages keep LSP formatting.
    */
-  disableFormatting?: boolean;
+  excludeFormattingPatterns?: string[];
 }
 
 export interface SkippedServer {
@@ -450,8 +533,13 @@ export function buildPlan(
     if (hasPatterns) {
       spec.patterns = patterns;
     }
-    if (serverOverlapsFormatPatterns(languages, patterns, formatPatterns)) {
-      spec.disableFormatting = true;
+    const overlap = overlappingFormatPatterns(
+      languages,
+      patterns,
+      formatPatterns
+    );
+    if (overlap.length > 0) {
+      spec.excludeFormattingPatterns = overlap;
     }
     servers.push(spec);
   }

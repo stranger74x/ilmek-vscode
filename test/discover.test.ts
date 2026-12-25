@@ -4,7 +4,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
   buildPlan,
+  filterFormattingSelector,
   formatExecError,
+  FormattingDocumentFilter,
   IlmekStatus,
   matchBasePattern,
   resolveBinaryPath,
@@ -137,7 +139,7 @@ test("buildPlan starts running known shims, active format-lsp, and defers overla
     languages: ["go", "go.mod", "go.sum", "go.work"],
     patterns: ["go.mod", "go.sum", "go.work"],
     initializationOptions: undefined,
-    disableFormatting: true,
+    excludeFormattingPatterns: ["*.go"],
   });
 
   // bash-language-server does not overlap *.go so keeps its own formatting
@@ -242,7 +244,10 @@ test("buildPlan respects custom overrides, patterns, disabling, and onlyRunning=
   const byId = Object.fromEntries(plan.servers.map((s) => [s.id, s]));
   assert.equal(byId["ilmek-gopls"], undefined);
   assert.deepEqual(byId["ilmek-typescript-language-server"].args, ["--stdio"]);
-  assert.equal(byId["ilmek-typescript-language-server"].disableFormatting, true);
+  assert.deepEqual(
+    byId["ilmek-typescript-language-server"].excludeFormattingPatterns,
+    ["*.ts"]
+  );
   assert.deepEqual(byId["ilmek-custom-lsp"], {
     id: "ilmek-custom-lsp",
     name: "ilmek: custom-lsp",
@@ -271,7 +276,8 @@ test("buildPlan skips format-lsp when format_error is present or enableFormatLsp
     undefined
   );
   assert.equal(
-    planErr.servers.find((s) => s.id === "ilmek-gopls")?.disableFormatting,
+    planErr.servers.find((s) => s.id === "ilmek-gopls")
+      ?.excludeFormattingPatterns,
     undefined
   );
 
@@ -287,7 +293,8 @@ test("buildPlan skips format-lsp when format_error is present or enableFormatLsp
     undefined
   );
   assert.equal(
-    planDisabled.servers.find((s) => s.id === "ilmek-gopls")?.disableFormatting,
+    planDisabled.servers.find((s) => s.id === "ilmek-gopls")
+      ?.excludeFormattingPatterns,
     undefined
   );
 });
@@ -343,5 +350,57 @@ test("formatExecError prefers stderr when present", () => {
   assert.equal(
     formatExecError(err),
     "ilmek: ~/.config/ilmek is not set up yet: run `ilmek setup` first"
+  );
+});
+
+test("filterFormattingSelector suppresses only covered languages/patterns", () => {
+  // typescript-language-server with only *.ts configured in ilmek format-lsp:
+  // .ts is delegated to format-lsp, while .tsx/.js/.jsx keep LSP formatting.
+  const tsSelector: FormattingDocumentFilter[] = [
+    { scheme: "file", language: "typescript" },
+    { scheme: "file", language: "typescriptreact" },
+    { scheme: "file", language: "javascript" },
+    { scheme: "file", language: "javascriptreact" },
+  ];
+  assert.deepEqual(filterFormattingSelector(tsSelector, ["*.ts"]), [
+    { scheme: "file", language: "typescriptreact" },
+    { scheme: "file", language: "javascript" },
+    { scheme: "file", language: "javascriptreact" },
+  ]);
+
+  // gopls with *.go keeps go.mod/go.sum/go.work formatting on gopls.
+  const goSelector: FormattingDocumentFilter[] = [
+    { scheme: "file", language: "go" },
+    { scheme: "file", language: "go.mod" },
+    { scheme: "file", pattern: "**/go.mod" },
+  ];
+  assert.deepEqual(filterFormattingSelector(goSelector, ["*.go"]), [
+    { scheme: "file", language: "go.mod" },
+    { scheme: "file", pattern: "**/go.mod" },
+  ]);
+
+  // Multi-project scoped filter with trailing `/**/*` is judged by language, not `*`.
+  const multiProjSelector: FormattingDocumentFilter[] = [
+    { scheme: "file", language: "typescript", pattern: "/proj/**/*" },
+    { scheme: "file", language: "javascript", pattern: "/proj/**/*" },
+  ];
+  assert.deepEqual(filterFormattingSelector(multiProjSelector, ["*.ts"]), [
+    { scheme: "file", language: "javascript", pattern: "/proj/**/*" },
+  ]);
+
+  // Full overlap returns empty selector so no duplicate provider is registered.
+  const yamlSelector: FormattingDocumentFilter[] = [
+    { scheme: "file", language: "yaml" },
+  ];
+  assert.deepEqual(filterFormattingSelector(yamlSelector, ["*.yaml"]), []);
+
+  // Wildcard registration expands through fallbackSelector and filters covered entries.
+  assert.deepEqual(
+    filterFormattingSelector([{ scheme: "file" }], ["*.ts"], tsSelector),
+    [
+      { scheme: "file", language: "typescriptreact" },
+      { scheme: "file", language: "javascript" },
+      { scheme: "file", language: "javascriptreact" },
+    ]
   );
 });

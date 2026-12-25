@@ -16,7 +16,9 @@ import {
 } from "vscode-languageclient/node";
 import {
   buildPlan,
+  filterFormattingSelector,
   formatExecError,
+  FormattingDocumentFilter,
   IlmekStatus,
   queryIlmekStatus,
   ServerOverride,
@@ -27,12 +29,24 @@ const STOP_TIMEOUT_MS = 3_000;
 const WATCHER_DEBOUNCE_MS = 300;
 
 /**
- * LanguageClient variant used when `ilmek format-lsp` covers a server's files.
- * Skipping `DocumentFormattingFeature` prevents a regular LSP (such as `gopls`)
- * from registering a competing DocumentFormattingEditProvider from the same
- * extension alongside `ilmek format-lsp`.
+ * LanguageClient variant used when `ilmek format-lsp` covers a subset (or all)
+ * of a server's files. Filters `DocumentFormattingFeature` registrations so
+ * covered languages/patterns are handled solely by `ilmek format-lsp`, while
+ * uncovered languages on the same server (for example `.js` on
+ * `typescript-language-server` when `.ilmek.toml` only formats `*.ts`) keep
+ * native LSP formatting.
  */
-class NoFormattingLanguageClient extends LanguageClient {
+class FilteredFormattingLanguageClient extends LanguageClient {
+  constructor(
+    id: string,
+    name: string,
+    serverOptions: ServerOptions,
+    clientOptions: LanguageClientOptions,
+    private readonly excludeFormattingPatterns: string[]
+  ) {
+    super(id, name, serverOptions, clientOptions);
+  }
+
   override registerFeature(
     feature: StaticFeature | DynamicFeature<unknown>
   ): void {
@@ -40,7 +54,55 @@ class NoFormattingLanguageClient extends LanguageClient {
       "registrationType" in feature &&
       feature.registrationType.method === DocumentFormattingRequest.method
     ) {
-      return;
+      const dyn = feature as DynamicFeature<{
+        documentSelector?: (string | FormattingDocumentFilter)[] | null;
+      }>;
+      const origRegister = dyn.register.bind(dyn);
+      const clientSelector = this.clientOptions.documentSelector;
+      const fallbackFilters: FormattingDocumentFilter[] = Array.isArray(
+        clientSelector
+      )
+        ? clientSelector.flatMap((f): FormattingDocumentFilter[] => {
+            if (typeof f === "string") {
+              return [{ language: f }];
+            }
+            if ("notebook" in f) {
+              return [];
+            }
+            return [
+              {
+                scheme: f.scheme,
+                language: f.language,
+                pattern: typeof f.pattern === "string" ? f.pattern : undefined,
+              },
+            ];
+          })
+        : [];
+
+      dyn.register = (data) => {
+        const rawSelector = data.registerOptions.documentSelector;
+        if (!rawSelector || rawSelector.length === 0) {
+          return;
+        }
+        const normalized: FormattingDocumentFilter[] = rawSelector.map((f) =>
+          typeof f === "string" ? { language: f } : f
+        );
+        const filtered = filterFormattingSelector(
+          normalized,
+          this.excludeFormattingPatterns,
+          fallbackFilters
+        );
+        if (filtered.length === 0) {
+          return;
+        }
+        origRegister({
+          ...data,
+          registerOptions: {
+            ...data.registerOptions,
+            documentSelector: filtered,
+          },
+        });
+      };
     }
     super.registerFeature(feature);
   }
@@ -331,24 +393,33 @@ async function startForWorkspace(generation: number): Promise<void> {
         errorHandler: createErrorHandler(clientName, () => everRunning),
       };
 
-      const ClientCtor = spec.disableFormatting
-        ? NoFormattingLanguageClient
-        : LanguageClient;
-      const client = new ClientCtor(
-        clientId,
-        clientName,
-        serverOptions,
-        clientOptions
-      );
+      const client =
+        spec.excludeFormattingPatterns &&
+        spec.excludeFormattingPatterns.length > 0
+          ? new FilteredFormattingLanguageClient(
+              clientId,
+              clientName,
+              serverOptions,
+              clientOptions,
+              spec.excludeFormattingPatterns
+            )
+          : new LanguageClient(
+              clientId,
+              clientName,
+              serverOptions,
+              clientOptions
+            );
       client.onDidChangeState((e) => {
         if (e.newState === State.Running) {
           everRunning = true;
         }
       });
 
-      const suffix = spec.disableFormatting
-        ? " [formatting delegated to ilmek format-lsp]"
-        : "";
+      const suffix =
+        spec.excludeFormattingPatterns &&
+        spec.excludeFormattingPatterns.length > 0
+          ? ` [formatting for ${spec.excludeFormattingPatterns.join(", ")} delegated to ilmek format-lsp]`
+          : "";
       log(
         `  starting ${clientName} (${[spec.command, ...spec.args].join(" ")})${suffix}`
       );
