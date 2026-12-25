@@ -14,7 +14,11 @@ rules are configured). There is no task-runner UI, no DAP wrapper, no global
 - [ilmek](https://github.com/stranger74x/ilmek) (`>= v0.7.2`) installed on your
   host (on `PATH`, or configured via `ilmek.binary`).
 - Initial setup completed (`ilmek setup`), shims synced (`ilmek sync`), and
-  target containers running (`make dev-up`, `ilmek up`, etc.).
+  target containers running (`make dev-up`, `ilmek up`, etc.). If you open a
+  project in VS Code before starting its container, `ilmek.onlyRunning`
+  (`true` by default) quietly skips stopped containers (logged in
+  `ilmek: Show Output`) — start the container from VS Code's integrated
+  terminal and run **`ilmek: Restart Language Servers`**.
 
 ## Commands
 
@@ -58,8 +62,9 @@ Example custom server mapping in `settings.json`:
 When your project's `.ilmek.toml` (or `~/.config/ilmek/definitions.toml`)
 defines `[<container>.format]` rules and `ilmek.enableFormatLsp` is enabled, the
 extension automatically attaches `ilmek format-lsp` to the matching file
-patterns inside your project and defers document formatting from overlapping
-LSP shims to `ilmek format-lsp` so providers do not conflict.
+patterns inside your project and excludes only those covered languages/patterns
+from overlapping LSP shims' formatting providers so providers do not conflict
+(uncovered languages on the same server keep native LSP formatting).
 
 If you also use built-in VS Code formatters (for example for JSON/TypeScript) or
 another extension that provides formatting, you can select `ilmek` as the
