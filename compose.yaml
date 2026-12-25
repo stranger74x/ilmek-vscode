@@ -1,0 +1,36 @@
+# Dev container for ilmek-vscode (Node.js + TypeScript).
+#
+#   make dev-up        # build image if needed, start container
+#   make deps          # install npm dependencies
+#   make test          # typecheck, bundle dist/extension.js, run unit tests
+#   make package       # package .vsix
+#   make dev-rebuild   # recreate container after editing dev/Containerfile
+
+services:
+  dev:
+    image: ${DEV_IMAGE:?run it through make dev-up}
+    container_name: ${DEV_CONTAINER:?run it through make dev-up}
+    working_dir: ${DEV_DIR:?run it through make dev-up}
+    command: ["sleep", "infinity"]
+    init: true
+    environment:
+      HOME: /tmp/dev-home
+      npm_config_cache: /tmp/npm-cache
+    volumes:
+      # Shared SELinux label (:z, not :Z) so ilmek-vscode-dev and the universal
+      # container can mount this repository at the same time on SELinux hosts.
+      - .:${DEV_DIR}:z
+      # Read-only overlays over host-run control files and .git so nothing
+      # inside the container can alter build definitions or git hooks.
+      - ./compose.yaml:${DEV_DIR}/compose.yaml:ro,z
+      - ./compose.podman.yaml:${DEV_DIR}/compose.podman.yaml:ro,z
+      - ./compose.docker.yaml:${DEV_DIR}/compose.docker.yaml:ro,z
+      - ./dev/Containerfile:${DEV_DIR}/dev/Containerfile:ro,z
+      - ./Makefile:${DEV_DIR}/Makefile:ro,z
+      - ./.ilmek.toml:${DEV_DIR}/.ilmek.toml:ro,z
+      - ./.git:${DEV_DIR}/.git:ro,z
+      - npm-cache:/tmp/npm-cache
+
+volumes:
+  npm-cache:
+    name: global-npm-cache

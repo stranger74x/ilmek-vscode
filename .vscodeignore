@@ -1,0 +1,15 @@
+.vscode/**
+.vscode-test/**
+dev/**
+src/**
+test/**
+out/**
+node_modules/**
+compose*.yaml
+Makefile
+tsconfig*.json
+**/*.ts
+**/*.map
+*.vsix
+.gitignore
+.ilmek.toml

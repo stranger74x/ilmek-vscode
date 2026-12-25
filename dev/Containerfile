@@ -1,0 +1,17 @@
+# Dev container for ilmek-vscode.
+# Built automatically by `make dev-up` whenever this file changes.
+
+FROM docker.io/library/debian:trixie-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=docker.io/library/node:lts-slim /usr/local/ /usr/local/
+
+RUN npm install -g typescript typescript-language-server \
+    && npm cache clean --force
+
+ENV HOME=/tmp/dev-home
+ENV npm_config_cache=/tmp/npm-cache
+CMD ["sleep", "infinity"]

@@ -1,0 +1,72 @@
+# Build, test, and package ilmek-vscode using its Node/TypeScript dev container.
+# `make` runs on the host; Node/TypeScript live inside the dev container.
+
+SHELL       := /bin/bash
+.SHELLFLAGS := -o pipefail -c
+
+CONTAINER_ENGINE ?= podman
+COMPOSE_CMD      ?= $(CONTAINER_ENGINE) compose
+COMPOSE_OVERRIDE ?= compose.$(if $(findstring podman,$(notdir $(CONTAINER_ENGINE))),podman,docker).yaml
+COMPOSE_FILES     = -f compose.yaml $(if $(COMPOSE_OVERRIDE),-f $(COMPOSE_OVERRIDE))
+
+NAME          := $(notdir $(CURDIR))
+DEV_CONTAINER := $(NAME)-dev
+DEV_IMAGE     := localhost/$(shell echo '$(NAME)' | tr A-Z a-z)-dev:local
+DEV_DIR       := /workspaces/$(NAME)
+EXEC          := $(CONTAINER_ENGINE) exec -w $(DEV_DIR) $(DEV_CONTAINER)
+COMPOSE        = DEV_IMAGE=$(DEV_IMAGE) DEV_CONTAINER=$(DEV_CONTAINER) DEV_DIR=$(DEV_DIR) DEV_UID=$$(id -u) DEV_GID=$$(id -g) \
+                 $(COMPOSE_CMD) $(COMPOSE_FILES)
+
+.DEFAULT_GOAL := help
+.PHONY: help deps typecheck build test package clean \
+        dev-build dev-up dev-down dev-shell dev-rebuild require-dev-container
+
+help: ## show available targets
+	@echo "engine: $(CONTAINER_ENGINE) ($(COMPOSE_CMD) $(COMPOSE_FILES))"
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+deps: require-dev-container ## install npm dependencies in the container
+	$(EXEC) npm install
+
+typecheck: require-dev-container ## run TypeScript type checking
+	$(EXEC) npm run typecheck
+
+build: require-dev-container ## bundle dist/extension.js
+	$(EXEC) npm run build
+
+test: typecheck build ## run unit tests
+	$(EXEC) npm test
+
+package: test ## package a .vsix file for local install or publishing
+	$(EXEC) npm run package
+
+clean: ## remove build outputs and packaged .vsix files
+	rm -rf dist out *.vsix
+
+dev-build: ## build the dev image if dev/Containerfile changed
+	@want=$$( { sha256sum dev/Containerfile 2>/dev/null || shasum -a 256 dev/Containerfile; } | cut -c1-16); \
+	have=$$($(CONTAINER_ENGINE) image inspect -f '{{index .Config.Labels "ilmek.recipe"}}' $(DEV_IMAGE) 2>/dev/null); \
+	if [ "$$want" = "$$have" ]; then echo "$(DEV_IMAGE) is up to date ($$want)"; exit 0; fi; \
+	old=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
+	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+	echo "building $(DEV_IMAGE) ($$want)"; \
+	if ! $(CONTAINER_ENGINE) build --label ilmek.recipe=$$want -t $(DEV_IMAGE) -f dev/Containerfile dev >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	new=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE)); \
+	if [ -n "$$old" ] && [ "$$old" != "$$new" ]; then $(CONTAINER_ENGINE) rmi "$$old" >/dev/null 2>&1 || true; fi; \
+	echo "built $(DEV_IMAGE)"
+
+dev-up: dev-build ## build the image if needed, start the dev container
+	$(COMPOSE) up -d
+
+dev-down: ## stop and remove the dev container
+	$(COMPOSE) down
+
+dev-shell: require-dev-container ## open a shell in the dev container
+	$(CONTAINER_ENGINE) exec -it -w $(DEV_DIR) $(DEV_CONTAINER) bash
+
+dev-rebuild: ## recreate the container from a freshly built image
+	@$(MAKE) --no-print-directory dev-down
+	@$(MAKE) --no-print-directory dev-up
+
+require-dev-container:
+	@[ "$$($(CONTAINER_ENGINE) inspect -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "$(DEV_CONTAINER) is not running: start it first (make dev-up)"; exit 1; }

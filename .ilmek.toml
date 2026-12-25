@@ -1,0 +1,4 @@
+# Project-specific dev container routing for ilmek.
+[{name}-dev]
+mount = "/workspaces/{name}"
+lsps = ["typescript-language-server"]
