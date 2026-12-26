@@ -63,7 +63,7 @@ export function resolveBinaryPath(raw: string): string {
 
 /**
  * Matches a single filename against an ilmek formatter pattern (Go `path.Match`
- * semantics on basenames: `*`, `?`, `[abc]`, `[a-z]`, `[^a-z]`, `\x`).
+ * semantics on basenames: `*`, `?`, `[abc]`, `[a-z]`, `[^a-z]`, `[!a-z]`, `\x`).
  */
 export function matchBasePattern(pattern: string, fileName: string): boolean {
   let regex = "^";
@@ -155,8 +155,16 @@ function patternBaseName(glob: string): string {
 function synthesizePatternSample(pattern: string): string {
   return pattern
     .replace(/\[([^\]]+)\]/g, (_m, body: string) => {
-      const cleaned = body.startsWith("^") ? body.slice(1) : body;
-      return cleaned[0] ?? "a";
+      if (body.startsWith("^") || body.startsWith("!")) {
+        const excluded = body.slice(1);
+        for (const ch of "ax0_z") {
+          if (!excluded.includes(ch)) {
+            return ch;
+          }
+        }
+        return "a";
+      }
+      return body[0] ?? "a";
     })
     .replace(/\*/g, "file")
     .replace(/\?/g, "a");

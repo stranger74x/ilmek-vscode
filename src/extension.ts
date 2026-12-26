@@ -280,16 +280,24 @@ function createErrorHandler(
 async function stopClientSafe(client: LanguageClient): Promise<void> {
   if (client.state === State.Starting) {
     // vscode-languageclient throws if dispose/stop is called while Starting
-    // (for example mid-auto-restart); wait for the transition and dispose then.
-    const sub = client.onDidChangeState((e) => {
-      if (e.newState !== State.Starting) {
+    // (for example mid-auto-restart); wait up to STOP_TIMEOUT_MS for the
+    // transition so deactivate() and restarts don't orphan a starting server.
+    const nextState = await new Promise<State | undefined>((resolve) => {
+      const timer = setTimeout(() => {
         sub.dispose();
-        if (e.newState === State.Running) {
-          void client.dispose(STOP_TIMEOUT_MS).catch(() => {});
+        resolve(undefined);
+      }, STOP_TIMEOUT_MS);
+      const sub = client.onDidChangeState((e) => {
+        if (e.newState !== State.Starting) {
+          clearTimeout(timer);
+          sub.dispose();
+          resolve(e.newState);
         }
-      }
+      });
     });
-    return;
+    if (nextState !== State.Running) {
+      return;
+    }
   }
   try {
     await client.dispose(STOP_TIMEOUT_MS);
@@ -384,11 +392,16 @@ async function startForWorkspace(generation: number): Promise<void> {
     resolved.push({ folder: r.folder, status: r.status!, settings: r.settings });
   }
 
-  // Scope selectors and pin workspaceFolder whenever multiple workspace folders
-  // are open (even if only 1 resolved cleanly), so vscode-languageclient does
-  // not send foreign folders in workspaceFolders and trigger ilmek's
-  // different-projects error.
-  const multiProject = resolved.length > 1 || folders.length > 1;
+  // Scope selectors and pin workspaceFolder whenever multiple distinct projects
+  // are open, or when any workspace folder is non-file / failed status (so
+  // vscode-languageclient does not send foreign folders in workspaceFolders and
+  // trigger ilmek's different-projects error). Same-project multi-folder
+  // workspaces keep workspaceFolder undefined so WorkspaceFoldersFeature and
+  // /tmp/ilmek-cache hover keep working.
+  const multiProject =
+    resolved.length > 1 ||
+    folders.length !== fileFolders.length ||
+    statusResults.some((r) => r.err !== undefined);
   const startTasks: Promise<void>[] = [];
   let startedCount = 0;
 
