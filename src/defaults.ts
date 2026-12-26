@@ -84,6 +84,14 @@ export const DEFAULT_SERVERS: Record<string, ServerDefaults> = {
     languages: ["python"],
     args: ["server"],
   },
+  ty: {
+    languages: ["python"],
+    args: ["server"],
+  },
+  pyrefly: {
+    languages: ["python"],
+    args: ["lsp"],
+  },
   pylsp: {
     languages: ["python"],
     args: [],

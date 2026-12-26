@@ -63,7 +63,7 @@ export function resolveBinaryPath(raw: string): string {
 
 /**
  * Matches a single filename against an ilmek formatter pattern (Go `path.Match`
- * semantics on basenames: `*`, `?`, `[abc]`, `[a-z]`, `[^a-z]`, `[!a-z]`, `\x`).
+ * semantics on basenames: `*`, `?`, `[abc]`, `[a-z]`, `[^a-z]`, `\x`).
  */
 export function matchBasePattern(pattern: string, fileName: string): boolean {
   let regex = "^";
@@ -84,15 +84,24 @@ export function matchBasePattern(pattern: string, fileName: string): boolean {
       if (close === -1) {
         return false;
       }
-      let body = pattern.slice(i + 1, close);
-      const negated = body.startsWith("^") || body.startsWith("!");
-      if (negated) {
-        body = body.slice(1);
+      const rawBody = pattern.slice(i + 1, close);
+      const negated = rawBody.startsWith("^") || rawBody.startsWith("!");
+      const content = negated ? rawBody.slice(1) : rawBody;
+      let escaped = "";
+      for (let j = 0; j < content.length; j++) {
+        const c = content[j];
+        if (c === "\\" && j + 1 < content.length) {
+          const next = content[++j];
+          escaped += next === "\\" || next === "]" || next === "-" || next === "^"
+            ? `\\${next}`
+            : next;
+        } else if (c === "]" || c === "\\") {
+          escaped += `\\${c}`;
+        } else {
+          escaped += c;
+        }
       }
-      if (body.startsWith("]")) {
-        body = "\\]" + body.slice(1);
-      }
-      regex += `[${negated ? "^" : ""}${body}]`;
+      regex += `[${negated ? "^" : ""}${escaped}]`;
       i = close;
     } else {
       regex += escapeRegex(ch);
@@ -143,6 +152,16 @@ function patternBaseName(glob: string): string {
   return slash === -1 ? normalized : normalized.slice(slash + 1);
 }
 
+function synthesizePatternSample(pattern: string): string {
+  return pattern
+    .replace(/\[([^\]]+)\]/g, (_m, body: string) => {
+      const cleaned = body.startsWith("^") ? body.slice(1) : body;
+      return cleaned[0] ?? "a";
+    })
+    .replace(/\*/g, "file")
+    .replace(/\?/g, "a");
+}
+
 function patternOverlapsFormatPattern(glob: string, formatPattern: string): boolean {
   const base = patternBaseName(glob);
   if (!base || base === "*") {
@@ -151,8 +170,10 @@ function patternOverlapsFormatPattern(glob: string, formatPattern: string): bool
   if (base === formatPattern) {
     return true;
   }
-  const sample = base.replace(/\*/g, "file").replace(/\?/g, "a");
-  return matchBasePattern(formatPattern, sample);
+  return (
+    matchBasePattern(formatPattern, synthesizePatternSample(base)) ||
+    matchBasePattern(base, synthesizePatternSample(formatPattern))
+  );
 }
 
 function languageOverlapsFormatPattern(

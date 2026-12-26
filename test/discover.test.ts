@@ -394,6 +394,18 @@ test("filterFormattingSelector suppresses only covered languages/patterns", () =
   ];
   assert.deepEqual(filterFormattingSelector(yamlSelector, ["*.yaml"]), []);
 
+  // Narrower formatter pattern (e.g. *.d.ts or app.ts) overlaps broader LSP pattern (*.ts).
+  const globSelector: FormattingDocumentFilter[] = [
+    { scheme: "file", pattern: "**/*.ts" },
+    { scheme: "file", pattern: "**/*.css" },
+  ];
+  assert.deepEqual(filterFormattingSelector(globSelector, ["*.d.ts"]), [
+    { scheme: "file", pattern: "**/*.css" },
+  ]);
+  assert.deepEqual(filterFormattingSelector(globSelector, ["app.ts"]), [
+    { scheme: "file", pattern: "**/*.css" },
+  ]);
+
   // Wildcard registration expands through fallbackSelector and filters covered entries.
   assert.deepEqual(
     filterFormattingSelector([{ scheme: "file" }], ["*.ts"], tsSelector),

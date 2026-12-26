@@ -109,6 +109,8 @@ class FilteredFormattingLanguageClient extends LanguageClient {
 }
 
 const activeClients: LanguageClient[] = [];
+const clientDisposables: vscode.Disposable[] = [];
+let tomlWatchers: vscode.Disposable[] = [];
 let outputChannel: vscode.OutputChannel | undefined;
 
 function log(line: string): void {
@@ -133,23 +135,40 @@ interface ExtensionSettings {
   servers: Record<string, ServerOverride>;
 }
 
-function readSettings(): ExtensionSettings {
-  const cfg = vscode.workspace.getConfiguration("ilmek");
+function readSettings(scope?: vscode.ConfigurationScope): ExtensionSettings {
+  const cfg = vscode.workspace.getConfiguration("ilmek", scope);
+  const rawBinary = cfg.get<unknown>("binary", "ilmek");
+  const binary =
+    typeof rawBinary === "string" && rawBinary.trim().length > 0
+      ? rawBinary.trim()
+      : "ilmek";
+  const rawServers = cfg.get<unknown>("servers", {});
+  const servers =
+    rawServers && typeof rawServers === "object" && !Array.isArray(rawServers)
+      ? (rawServers as Record<string, ServerOverride>)
+      : {};
   return {
-    binary: cfg.get<string>("binary", "ilmek").trim() || "ilmek",
-    includeUniversal: cfg.get<boolean>("includeUniversal", true),
-    onlyRunning: cfg.get<boolean>("onlyRunning", true),
-    enableFormatLsp: cfg.get<boolean>("enableFormatLsp", true),
-    debug: cfg.get<boolean>("debug", false),
-    servers: cfg.get<Record<string, ServerOverride>>("servers", {}),
+    binary,
+    includeUniversal: cfg.get<boolean>("includeUniversal", true) !== false,
+    onlyRunning: cfg.get<boolean>("onlyRunning", true) !== false,
+    enableFormatLsp: cfg.get<boolean>("enableFormatLsp", true) !== false,
+    debug: cfg.get<boolean>("debug", false) === true,
+    servers,
   };
 }
 
 function toPosixGlobPrefix(dir: string): string {
   // Normalize backslashes for Windows paths and escape glob metacharacters in
   // the directory prefix so paths containing brackets/braces match literally.
+  // Match Windows drive letters case-insensitively ([cC]:) because Go emits
+  // uppercase C:/ while VS Code's Uri.file normalizes to lowercase c:/.
   const posix = dir.replace(/\\/g, "/").replace(/\/+$/, "");
-  return posix.replace(/[[\]{}*?]/g, (ch) => `[${ch}]`);
+  const escaped = posix.replace(/[[\]{}*?]/g, (ch) => `[${ch}]`);
+  return escaped.replace(/^([a-zA-Z]):/, (_m, drive: string) => {
+    const lo = drive.toLowerCase();
+    const hi = drive.toUpperCase();
+    return `[${lo}${hi}]:`;
+  });
 }
 
 function documentSelectorFor(
@@ -205,6 +224,7 @@ function documentSelectorFor(
 
 function createErrorHandler(
   clientName: string,
+  generation: number,
   hasEverRun: () => boolean
 ): ErrorHandler {
   const crashTimestamps: number[] = [];
@@ -219,6 +239,13 @@ function createErrorHandler(
       return { action: ErrorAction.Shutdown };
     },
     closed() {
+      // Never restart a client from a superseded generation or during shutdown.
+      if (disposed || generation !== currentGeneration) {
+        return {
+          action: CloseAction.DoNotRestart,
+          handled: true,
+        };
+      }
       // Never crash-loop a server that exited before completing initial startup
       // (for example a missing binary or misconfigured LSP inside the container).
       if (!hasEverRun()) {
@@ -251,14 +278,31 @@ function createErrorHandler(
 }
 
 async function stopClientSafe(client: LanguageClient): Promise<void> {
+  if (client.state === State.Starting) {
+    // vscode-languageclient throws if dispose/stop is called while Starting
+    // (for example mid-auto-restart); wait for the transition and dispose then.
+    const sub = client.onDidChangeState((e) => {
+      if (e.newState !== State.Starting) {
+        sub.dispose();
+        if (e.newState === State.Running) {
+          void client.dispose(STOP_TIMEOUT_MS).catch(() => {});
+        }
+      }
+    });
+    return;
+  }
   try {
-    await client.stop(STOP_TIMEOUT_MS);
+    await client.dispose(STOP_TIMEOUT_MS);
   } catch (err) {
     log(`error stopping ${client.name}: ${String(err)}`);
   }
 }
 
 async function stopAllClients(): Promise<void> {
+  const subs = clientDisposables.splice(0, clientDisposables.length);
+  for (const sub of subs) {
+    sub.dispose();
+  }
   const toStop = activeClients.splice(0, activeClients.length);
   await Promise.allSettled(toStop.map((client) => stopClientSafe(client)));
 }
@@ -266,6 +310,13 @@ async function stopAllClients(): Promise<void> {
 interface ResolvedWorkspaceProject {
   folder: vscode.WorkspaceFolder;
   status: IlmekStatus;
+  settings: ExtensionSettings;
+}
+
+function normalizeProjectKey(projectPath: string): string {
+  return process.platform === "win32" || process.platform === "darwin"
+    ? projectPath.toLowerCase()
+    : projectPath;
 }
 
 async function startForWorkspace(generation: number): Promise<void> {
@@ -282,60 +333,70 @@ async function startForWorkspace(generation: number): Promise<void> {
     return;
   }
 
-  const settings = readSettings();
+  const fileFolders = folders.filter((f) => f.uri.scheme === "file");
+  const statusResults = await Promise.all(
+    fileFolders.map(async (folder) => {
+      const settings = readSettings(folder.uri);
+      try {
+        const status = await queryIlmekStatus(
+          settings.binary,
+          folder.uri.fsPath,
+          settings.includeUniversal
+        );
+        return { folder, settings, status, err: undefined };
+      } catch (err) {
+        return { folder, settings, status: undefined, err };
+      }
+    })
+  );
+
+  if (disposed || generation !== currentGeneration) {
+    return;
+  }
+
   const seenProjects = new Set<string>();
   const resolved: ResolvedWorkspaceProject[] = [];
+  let loggedMissingBinary = false;
 
-  for (const folder of folders) {
-    if (folder.uri.scheme !== "file") {
-      continue;
-    }
-
-    let status: IlmekStatus;
-    try {
-      status = await queryIlmekStatus(
-        settings.binary,
-        folder.uri.fsPath,
-        settings.includeUniversal
-      );
-    } catch (err) {
-      if (disposed || generation !== currentGeneration) {
-        return;
-      }
-      const code = (err as NodeJS.ErrnoException).code;
+  for (const r of statusResults) {
+    if (r.err) {
+      const code = (r.err as NodeJS.ErrnoException).code;
       if (code === "ENOENT") {
-        log(
-          `ilmek: could not find "${settings.binary}" on PATH (set "ilmek.binary" in settings.json)`
-        );
-        break;
+        if (!loggedMissingBinary) {
+          loggedMissingBinary = true;
+          log(
+            `ilmek: could not find "${r.settings.binary}" on PATH (set "ilmek.binary" in settings.json)`
+          );
+        }
+        continue;
       }
       log(
-        `ilmek: status failed for ${folder.uri.fsPath}: ${formatExecError(err)}`
+        `ilmek: status failed for ${r.folder.uri.fsPath}: ${formatExecError(r.err)}`
       );
       continue;
     }
 
-    if (disposed || generation !== currentGeneration) {
-      return;
-    }
-
-    if (seenProjects.has(status.project)) {
+    const key = normalizeProjectKey(r.status!.project);
+    if (seenProjects.has(key)) {
       continue;
     }
-    seenProjects.add(status.project);
-    resolved.push({ folder, status });
+    seenProjects.add(key);
+    resolved.push({ folder: r.folder, status: r.status!, settings: r.settings });
   }
 
-  const multiProject = resolved.length > 1;
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  if (settings.debug) {
-    env.ILMEK_DEBUG = "1";
-  }
-
+  // Scope selectors and pin workspaceFolder whenever multiple workspace folders
+  // are open (even if only 1 resolved cleanly), so vscode-languageclient does
+  // not send foreign folders in workspaceFolders and trigger ilmek's
+  // different-projects error.
+  const multiProject = resolved.length > 1 || folders.length > 1;
   const startTasks: Promise<void>[] = [];
   let startedCount = 0;
 
-  for (const [projectIndex, { folder, status }] of resolved.entries()) {
+  for (const [projectIndex, { folder, status, settings }] of resolved.entries()) {
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    if (settings.debug) {
+      env.ILMEK_DEBUG = "1";
+    }
     const plan = buildPlan(status, {
       ilmekBinary: settings.binary,
       onlyRunning: settings.onlyRunning,
@@ -347,8 +408,20 @@ async function startForWorkspace(generation: number): Promise<void> {
     if (plan.formatError) {
       log(`  formatters CONFIG ERROR: ${plan.formatError}`);
     }
-    if (plan.hiddenUniversalRoutes && plan.hiddenUniversalRoutes > 0) {
-      let note = `  (${plan.hiddenUniversalRoutes} universal route(s) hidden because ilmek.includeUniversal is false`;
+    if (
+      (plan.hiddenUniversalRoutes && plan.hiddenUniversalRoutes > 0) ||
+      (plan.hiddenUniversalFormatters && plan.hiddenUniversalFormatters > 0)
+    ) {
+      const hiddenParts: string[] = [];
+      if (plan.hiddenUniversalRoutes && plan.hiddenUniversalRoutes > 0) {
+        hiddenParts.push(`${plan.hiddenUniversalRoutes} universal route(s)`);
+      }
+      if (plan.hiddenUniversalFormatters && plan.hiddenUniversalFormatters > 0) {
+        hiddenParts.push(
+          `${plan.hiddenUniversalFormatters} universal formatter(s)`
+        );
+      }
+      let note = `  (${hiddenParts.join(" and ")} hidden because ilmek.includeUniversal is false`;
       if (
         plan.hiddenUniversalBrokenShims &&
         plan.hiddenUniversalBrokenShims > 0
@@ -390,7 +463,11 @@ async function startForWorkspace(generation: number): Promise<void> {
         revealOutputChannelOn: RevealOutputChannelOn.Never,
         initializationOptions: spec.initializationOptions,
         initializationFailedHandler: () => false,
-        errorHandler: createErrorHandler(clientName, () => everRunning),
+        errorHandler: createErrorHandler(
+          clientName,
+          generation,
+          () => everRunning
+        ),
       };
 
       const client =
@@ -409,11 +486,13 @@ async function startForWorkspace(generation: number): Promise<void> {
               serverOptions,
               clientOptions
             );
-      client.onDidChangeState((e) => {
-        if (e.newState === State.Running) {
-          everRunning = true;
-        }
-      });
+      clientDisposables.push(
+        client.onDidChangeState((e) => {
+          if (e.newState === State.Running) {
+            everRunning = true;
+          }
+        })
+      );
 
       const suffix =
         spec.excludeFormattingPatterns &&
@@ -484,9 +563,34 @@ function scheduleDebouncedRestart(reason: string): void {
   }, WATCHER_DEBOUNCE_MS);
 }
 
-export async function activate(
-  context: vscode.ExtensionContext
-): Promise<void> {
+function rebuildTomlWatchers(): void {
+  for (const d of tomlWatchers) {
+    d.dispose();
+  }
+  tomlWatchers = [];
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  const reloadOnToml = () => {
+    scheduleDebouncedRestart(
+      "ilmek: .ilmek.toml changed, restarting language servers..."
+    );
+  };
+  for (const folder of folders) {
+    if (folder.uri.scheme !== "file") {
+      continue;
+    }
+    const watcher = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(folder, ".ilmek.toml")
+    );
+    tomlWatchers.push(
+      watcher,
+      watcher.onDidChange(reloadOnToml),
+      watcher.onDidCreate(reloadOnToml),
+      watcher.onDidDelete(reloadOnToml)
+    );
+  }
+}
+
+export function activate(context: vscode.ExtensionContext): void {
   disposed = false;
   // Disposed at the end of deactivate() after stopAllClients() finishes so
   // stopping servers do not hit "Channel has been closed" while draining stderr.
@@ -507,26 +611,17 @@ export async function activate(
       }
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      rebuildTomlWatchers();
       scheduleDebouncedRestart(
         "ilmek: workspace folders changed, restarting language servers..."
       );
     })
   );
 
-  const tomlWatcher = vscode.workspace.createFileSystemWatcher("**/.ilmek.toml");
-  const reloadOnToml = () => {
-    scheduleDebouncedRestart(
-      "ilmek: .ilmek.toml changed, restarting language servers..."
-    );
-  };
-  context.subscriptions.push(
-    tomlWatcher,
-    tomlWatcher.onDidChange(reloadOnToml),
-    tomlWatcher.onDidCreate(reloadOnToml),
-    tomlWatcher.onDidDelete(reloadOnToml)
-  );
+  rebuildTomlWatchers();
 
-  await enqueueRestart();
+  // Start servers asynchronously so extension activation completes immediately.
+  void enqueueRestart();
 }
 
 export async function deactivate(): Promise<void> {
@@ -536,6 +631,10 @@ export async function deactivate(): Promise<void> {
     clearTimeout(debounceTimer);
     debounceTimer = undefined;
   }
+  for (const d of tomlWatchers) {
+    d.dispose();
+  }
+  tomlWatchers = [];
   await lifecycleChain.catch(() => {});
   await stopAllClients();
   outputChannel?.dispose();

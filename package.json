@@ -47,26 +47,31 @@
         "ilmek.includeUniversal": {
           "type": "boolean",
           "default": true,
+          "scope": "resource",
           "description": "Include routes and formatters from universal definitions.toml (--all)."
         },
         "ilmek.onlyRunning": {
           "type": "boolean",
           "default": true,
+          "scope": "resource",
           "description": "Only start language servers whose target container is currently running."
         },
         "ilmek.enableFormatLsp": {
           "type": "boolean",
           "default": true,
+          "scope": "resource",
           "description": "Automatically attach `ilmek format-lsp` when format rules are configured."
         },
         "ilmek.debug": {
           "type": "boolean",
           "default": false,
+          "scope": "resource",
           "description": "Set ILMEK_DEBUG=1 for spawned shims and format-lsp (traces appear in the ilmek output channel)."
         },
         "ilmek.servers": {
           "type": "object",
           "default": {},
+          "scope": "resource",
           "description": "Per-server overrides or custom mappings keyed by LSP shim name.",
           "additionalProperties": {
             "type": "object",
@@ -109,7 +114,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --sourcemap",
+    "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --target=node18 --minify --sourcemap",
     "test": "tsc -p tsconfig.test.json && node --test out/test/*.test.js",
     "package": "vsce package --no-dependencies"
   },
