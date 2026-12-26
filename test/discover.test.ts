@@ -406,14 +406,16 @@ test("filterFormattingSelector suppresses only covered languages/patterns", () =
     { scheme: "file", pattern: "**/*.css" },
   ]);
 
-  // Negated character classes synthesize a non-excluded character so overlap works.
+  // Negated character classes (including ranges) synthesize a non-excluded
+  // character so overlap detection works.
   assert.deepEqual(
     filterFormattingSelector(
       [
         { scheme: "file", pattern: "**/*.[!a]s" },
+        { scheme: "file", pattern: "**/*.[!a-z]s" },
         { scheme: "file", pattern: "**/*.css" },
       ],
-      ["*.[!a]s"]
+      ["*.[!a]s", "*.[!a-z]s"]
     ),
     [{ scheme: "file", pattern: "**/*.css" }]
   );

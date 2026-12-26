@@ -1,17 +1,29 @@
 # Dev container for ilmek-vscode.
 # Built automatically by `make dev-up` whenever this file changes.
 
+ARG NODE_VERSION=22-slim
+
+FROM docker.io/library/node:${NODE_VERSION} AS node
 FROM docker.io/library/debian:trixie-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl git libatomic1 \
-    && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates libatomic1; \
+    rm -rf /var/lib/apt/lists/*
 
-COPY --from=docker.io/library/node:lts-slim /usr/local/ /usr/local/
+COPY --from=node /usr/local/ /usr/local/
 
-RUN npm install -g typescript typescript-language-server \
-    && npm cache clean --force
+RUN npm install -g --no-audit --no-fund typescript typescript-language-server \
+    && npm cache clean --force \
+    && rm -rf /root/.npm /tmp/npm-* /usr/local/bin/docker-entrypoint.sh
 
-ENV HOME=/tmp/dev-home
-ENV npm_config_cache=/tmp/npm-cache
+# Pre-create /cache and /tmp/dev-home world-writable (sticky bit) so a fresh
+# named volume and ephemeral HOME initialize writable for non-root UIDs on both
+# Podman (keep-id) and Docker.
+RUN mkdir -p /cache /tmp/dev-home && chmod 1777 /cache /tmp/dev-home
+ENV HOME=/tmp/dev-home \
+    XDG_CACHE_HOME=/cache/xdg \
+    npm_config_cache=/cache/npm
+WORKDIR /workspaces/ilmek-vscode
 CMD ["sleep", "infinity"]

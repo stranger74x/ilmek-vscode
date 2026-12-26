@@ -1,14 +1,6 @@
+# Docker override: run as host UID:GID (dev/Containerfile pre-creates /cache
+# with mode 1777 so a fresh named volume initializes writable without an init
+# container).
 services:
-  volume-perms:
-    image: ${DEV_IMAGE:?run it through make dev-up}
-    user: "0:0"
-    volumes:
-      - npm-cache:/tmp/npm-cache
-    command: ["chown", "-R", "${DEV_UID:?run it through make dev-up}:${DEV_GID:?run it through make dev-up}", "/tmp/npm-cache"]
-    restart: "no"
-
   dev:
     user: "${DEV_UID:?run it through make dev-up}:${DEV_GID:?run it through make dev-up}"
-    depends_on:
-      volume-perms:
-        condition: service_completed_successfully

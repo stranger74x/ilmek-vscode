@@ -11,11 +11,7 @@ services:
     image: ${DEV_IMAGE:?run it through make dev-up}
     container_name: ${DEV_CONTAINER:?run it through make dev-up}
     working_dir: ${DEV_DIR:?run it through make dev-up}
-    command: ["sleep", "infinity"]
     init: true
-    environment:
-      HOME: /tmp/dev-home
-      npm_config_cache: /tmp/npm-cache
     volumes:
       # Shared SELinux label (:z, not :Z) so ilmek-vscode-dev and the universal
       # container can mount this repository at the same time on SELinux hosts.
@@ -29,8 +25,8 @@ services:
       - ./Makefile:${DEV_DIR}/Makefile:ro,z
       - ./.ilmek.toml:${DEV_DIR}/.ilmek.toml:ro,z
       - ./.git:${DEV_DIR}/.git:ro,z
-      - npm-cache:/tmp/npm-cache
+      - dev-cache:/cache
 
 volumes:
-  npm-cache:
-    name: global-npm-cache
+  dev-cache:
+    name: ilmek-dev-cache

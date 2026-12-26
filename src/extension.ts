@@ -295,7 +295,7 @@ async function stopClientSafe(client: LanguageClient): Promise<void> {
         }
       });
     });
-    if (nextState !== State.Running) {
+    if (nextState === undefined) {
       return;
     }
   }

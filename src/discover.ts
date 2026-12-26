@@ -154,14 +154,13 @@ function patternBaseName(glob: string): string {
 
 function synthesizePatternSample(pattern: string): string {
   return pattern
-    .replace(/\[([^\]]+)\]/g, (_m, body: string) => {
-      if (body.startsWith("^") || body.startsWith("!")) {
-        const excluded = body.slice(1);
-        for (const ch of "ax0_z") {
-          if (!excluded.includes(ch)) {
-            return ch;
-          }
+    .replace(/\[((?:\^|!)?\]?[^\]]*)\]/g, (full, body: string) => {
+      for (const ch of "ax0_Z") {
+        if (matchBasePattern(full, ch)) {
+          return ch;
         }
+      }
+      if (body.startsWith("^") || body.startsWith("!")) {
         return "a";
       }
       return body[0] ?? "a";

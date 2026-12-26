@@ -91,7 +91,7 @@ self-contained dev container (`ilmek-vscode-dev`) — no host Node.js required:
 make dev-up    # build image if needed, start ilmek-vscode-dev
 make deps      # npm install inside the container
 make test      # typecheck, bundle dist/extension.js, run unit tests
-make package   # produce ilmek-0.1.0.vsix
+make package   # produce ilmek-<version>.vsix
 ```
 
 To use Docker instead of Podman, pass `CONTAINER_ENGINE=docker`.
@@ -99,7 +99,7 @@ To use Docker instead of Podman, pass `CONTAINER_ENGINE=docker`.
 Install the packaged extension into VS Code:
 
 ```sh
-code --install-extension ilmek-0.1.0.vsix
+code --install-extension ilmek-<version>.vsix
 ```
 
 ## License
