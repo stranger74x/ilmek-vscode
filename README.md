@@ -38,7 +38,7 @@ rules are configured). There is no task-runner UI, no DAP wrapper, no global
 | `ilmek.onlyRunning` | `true` | Only start servers whose target container is currently running. |
 | `ilmek.enableFormatLsp` | `true` | Automatically attach [`ilmek format-lsp`](https://github.com/stranger74x/ilmek/blob/main/docs/formatting.md) when format rules are configured. |
 | `ilmek.debug` | `false` | Pass `ILMEK_DEBUG=1` to spawned shims and `format-lsp`. |
-| `ilmek.servers` | `{}` | Override `languages`, `patterns`, `args`, `enabled`, or `initializationOptions` per shim name, or map custom LSPs not in the built-in defaults. |
+| `ilmek.servers` | `{}` | Override `languages`, `patterns`, `args`, `enabled`, or `initializationOptions` per shim name, or map custom LSPs not in the [built-in defaults](src/defaults.ts) (universal LSPs including `docker-language-server`, plus all 10 language presets and common alternatives). |
 
 Example custom server mapping in `settings.json`:
 
@@ -81,6 +81,16 @@ default formatter per language in `settings.json`:
 
 See ilmek's [Formatting guide](https://github.com/stranger74x/ilmek/blob/main/docs/formatting.md)
 for configuring formatter commands and chains.
+
+## Installation
+
+Download the prebuilt `ilmek-<version>.vsix` from
+[Releases](https://github.com/stranger74x/ilmek-vscode/releases) (SHA-256
+checksums are in `checksums.txt`) and install it into VS Code:
+
+```sh
+code --install-extension ilmek-<version>.vsix
+```
 
 ## Building and packaging locally (in its own dev container)
 
