@@ -20,6 +20,7 @@ const SAMPLE_FILES_BY_LANGUAGE: Record<string, string[]> = {
   "cuda-cpp": ["file.cu", "file.cuh"],
   csharp: ["file.cs"],
   css: ["file.css"],
+  dockerbake: ["docker-bake.hcl", "docker-bake.json"],
   dockercompose: ["compose.yaml", "compose.yml", "docker-compose.yml"],
   dockerfile: ["Dockerfile", "Containerfile", "app.dockerfile"],
   go: ["file.go"],

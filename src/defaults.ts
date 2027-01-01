@@ -49,13 +49,25 @@ export const DEFAULT_SERVERS: Record<string, ServerDefaults> = {
     patterns: ["*.toml"],
     args: ["lsp"],
   },
-  "docker-langserver": {
-    languages: ["dockerfile"],
-    args: ["--stdio"],
-  },
-  "docker-compose-langserver": {
-    languages: ["dockercompose"],
-    args: ["--stdio"],
+  "docker-language-server": {
+    languages: ["dockerfile", "dockercompose", "dockerbake"],
+    patterns: [
+      "Dockerfile",
+      "Dockerfile.*",
+      "Containerfile",
+      "Containerfile.*",
+      "compose.yaml",
+      "compose.yml",
+      "compose.*.yaml",
+      "compose.*.yml",
+      "docker-compose.yaml",
+      "docker-compose.yml",
+      "docker-compose.*.yaml",
+      "docker-compose.*.yml",
+      "docker-bake.hcl",
+      "docker-bake.json",
+    ],
+    args: ["start", "--stdio"],
   },
   marksman: {
     languages: ["markdown"],

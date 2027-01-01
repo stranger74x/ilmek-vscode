@@ -430,3 +430,49 @@ test("filterFormattingSelector suppresses only covered languages/patterns", () =
     ]
   );
 });
+
+test("buildPlan uses unified docker-language-server defaults", () => {
+  const status: IlmekStatus = {
+    project: "/home/user/myapp",
+    shims_dir: "/home/user/.config/ilmek/shims",
+    universal: {
+      container: "ilmek-universal-myapp-1234",
+      state: "running",
+      pid: 42,
+      running: true,
+    },
+    routes: [
+      {
+        name: "docker-language-server",
+        source: "universal",
+        container: "universal",
+        resolved_container: "ilmek-universal-myapp-1234",
+        mount: "/workspaces/myapp",
+        state: "running",
+        pid: 42,
+        running: true,
+        shim: "ok",
+        shim_path: "/home/user/.config/ilmek/shims/docker-language-server",
+      },
+    ],
+    formatters: [],
+  };
+
+  const plan = buildPlan(status, {
+    ilmekBinary: "ilmek",
+    onlyRunning: true,
+    enableFormatLsp: true,
+    overrides: {},
+  });
+
+  assert.equal(plan.servers.length, 1);
+  assert.equal(plan.servers[0].name, "ilmek: docker-language-server");
+  assert.deepEqual(plan.servers[0].args, ["start", "--stdio"]);
+  assert.deepEqual(plan.servers[0].languages, [
+    "dockerfile",
+    "dockercompose",
+    "dockerbake",
+  ]);
+  assert.ok(plan.servers[0].patterns?.includes("Containerfile"));
+  assert.ok(plan.servers[0].patterns?.includes("compose.yaml"));
+});
