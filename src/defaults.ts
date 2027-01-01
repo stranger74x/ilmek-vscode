@@ -56,6 +56,7 @@ export const DEFAULT_SERVERS: Record<string, ServerDefaults> = {
       "Dockerfile.*",
       "Containerfile",
       "Containerfile.*",
+      "*.containerfile",
       "compose.yaml",
       "compose.yml",
       "compose.*.yaml",

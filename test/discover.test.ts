@@ -474,5 +474,6 @@ test("buildPlan uses unified docker-language-server defaults", () => {
     "dockerbake",
   ]);
   assert.ok(plan.servers[0].patterns?.includes("Containerfile"));
+  assert.ok(plan.servers[0].patterns?.includes("*.containerfile"));
   assert.ok(plan.servers[0].patterns?.includes("compose.yaml"));
 });

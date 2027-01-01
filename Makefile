@@ -27,7 +27,7 @@ help: ## show available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 deps: require-dev-container ## install npm dependencies in the container
-	$(EXEC) npm install
+	$(EXEC) npm ci
 
 typecheck: require-dev-container ## run TypeScript type checking
 	$(EXEC) npm run typecheck
